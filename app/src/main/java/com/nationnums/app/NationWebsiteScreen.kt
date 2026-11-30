@@ -22,9 +22,11 @@ import androidx.compose.foundation.background
 import androidx.compose.foundation.layout.Arrangement
 import androidx.compose.foundation.layout.Box
 import androidx.compose.foundation.layout.Column
+import androidx.compose.foundation.layout.Column
 import androidx.compose.foundation.layout.fillMaxSize
 import androidx.compose.foundation.layout.fillMaxWidth
 import androidx.compose.foundation.layout.padding
+import androidx.compose.foundation.layout.weight
 import androidx.compose.material3.Button
 import androidx.compose.material3.CircularProgressIndicator
 import androidx.compose.material3.MaterialTheme
@@ -172,7 +174,8 @@ internal fun NationWebsiteScreen(
         }
     }
 
-    Box(Modifier.fillMaxSize().background(Color.White)) {
+    Column(Modifier.fillMaxSize().background(Color.White)) {
+      Box(Modifier.weight(1f).fillMaxWidth().background(Color.White)) {
         AndroidView(
             modifier = Modifier.fillMaxSize(),
             factory = { context ->
@@ -341,5 +344,7 @@ internal fun NationWebsiteScreen(
                 }
             }
         }
+      }
+      NationBannerAd(Modifier.fillMaxWidth())
     }
 }

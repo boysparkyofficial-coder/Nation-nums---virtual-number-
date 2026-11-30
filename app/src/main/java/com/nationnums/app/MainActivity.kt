@@ -289,11 +289,9 @@ private fun NationNumsApp(activity: MainActivity) {
         )
     }
     var gateError by remember { mutableStateOf("") }
-    // Only show the launch ad when the app can open directly. Do not interrupt
-    // users who must first pass the biometric/passcode lock screen.
-    var showInitialAppOpenAd by remember {
-        mutableStateOf(sessionStore.readToken().isNullOrBlank() || !lockStore.isLockEnabled())
-    }
+    // Wait until the user reaches the app after any required biometric/passcode
+    // check, so a full-screen ad never covers the security lock screen.
+    var showInitialAppOpenAd by remember { mutableStateOf(true) }
     LaunchedEffect(gateState, showInitialAppOpenAd) {
         if (gateState == GateState.Dashboard && showInitialAppOpenAd) {
             showInitialAppOpenAd = false

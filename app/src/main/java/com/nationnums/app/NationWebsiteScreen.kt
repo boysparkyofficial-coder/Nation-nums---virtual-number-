@@ -49,6 +49,26 @@ import org.json.JSONArray
 
 private const val NATION_SITE = "https://nation-nums.base44.app"
 
+private const val NATION_LAST_PAGE_PREFS = "nation_nums_web_navigation"
+private const val NATION_LAST_PAGE_KEY = "last_first_party_url"
+
+private fun saveNationPage(context: Context, candidate: String?) {
+    val safe = runCatching { Uri.parse(candidate.orEmpty()) }.getOrNull() ?: return
+    if (safe.scheme.equals("https", true) && safe.host.equals("nation-nums.base44.app", true)) {
+        context.getSharedPreferences(NATION_LAST_PAGE_PREFS, Context.MODE_PRIVATE)
+            .edit().putString(NATION_LAST_PAGE_KEY, safe.toString()).apply()
+    }
+}
+
+private fun restoreNationPage(context: Context): String {
+    val saved = context.getSharedPreferences(NATION_LAST_PAGE_PREFS, Context.MODE_PRIVATE)
+        .getString(NATION_LAST_PAGE_KEY, null)
+    val safe = runCatching { Uri.parse(saved.orEmpty()) }.getOrNull()
+    return if (safe?.scheme.equals("https", true) && safe?.host.equals("nation-nums.base44.app", true)) {
+        safe.toString()
+    } else NATION_SITE
+}
+
 @Composable
 internal fun NationWebsiteScreen(
     activity: MainActivity,
@@ -102,6 +122,11 @@ internal fun NationWebsiteScreen(
         val view = webView ?: return@LaunchedEffect
         while (true) {
             if (pageLoaded && view.url?.startsWith(NATION_SITE) == true) {
+                // Capture client-side route changes too (many dashboard pages use SPA navigation).
+                view.evaluateJavascript("(function(){return window.location.href;})()") { currentUrl ->
+                    val route = runCatching { JSONArray("[$currentUrl]").optString(0) }.getOrDefault("")
+                    saveNationPage(activity, route)
+                }
                 view.evaluateJavascript("(function(){return localStorage.getItem('base44_access_token') || '';})()") { encoded ->
                     val token = runCatching { JSONArray("[$encoded]").optString(0) }.getOrDefault("")
                     if (token != lastSessionToken) {
@@ -131,6 +156,9 @@ internal fun NationWebsiteScreen(
 
     DisposableEffect(Unit) {
         onDispose {
+            // Preserve the user's current first-party route before the WebView is
+            // destroyed when the biometric/passcode lock screen is shown or the app exits.
+            saveNationPage(activity, webView?.url)
             pendingFileCallback?.onReceiveValue(null)
             pendingFileCallback = null
             webView?.removeJavascriptInterface("NationNative")
@@ -181,6 +209,7 @@ internal fun NationWebsiteScreen(
                         override fun onPageFinished(view: WebView?, url: String?) {
                             progress = 100
                             pageLoaded = url?.startsWith(NATION_SITE) == true
+                            if (pageLoaded) saveNationPage(activity, url)
                             // Let the first-party website distinguish the installed native app
                             // from a normal browser and suppress its app-download promotion.
                             if (pageLoaded) {
@@ -264,7 +293,10 @@ internal fun NationWebsiteScreen(
             val safeIncomingLink = incomingLink?.takeIf {
                 it.scheme.equals("https", true) && it.host.equals("nation-nums.base44.app", true)
             }
-            loadUrl(safeIncomingLink?.toString() ?: NATION_SITE)
+            // A saved same-origin route takes priority over the homepage so returning
+            // from biometric unlock or a full app restart restores the last visited page.
+            val startPage = safeIncomingLink?.toString() ?: restoreNationPage(context)
+            loadUrl(startPage)
                 }
             },
             update = { view ->

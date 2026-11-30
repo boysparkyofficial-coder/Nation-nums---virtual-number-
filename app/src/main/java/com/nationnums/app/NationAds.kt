@@ -6,6 +6,8 @@ import android.content.pm.ApplicationInfo
 import android.view.ViewGroup
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
+import androidx.compose.runtime.mutableStateOf
+import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
@@ -111,7 +113,7 @@ internal object NationAds {
 @Composable
 internal fun NationBannerAd(modifier: Modifier = Modifier) {
     val context = LocalContext.current
-    var adView: AdView? = null
+    val adView = remember { mutableStateOf<AdView?>(null) }
 
     AndroidView(
         modifier = modifier,
@@ -124,16 +126,16 @@ internal fun NationBannerAd(modifier: Modifier = Modifier) {
                     ViewGroup.LayoutParams.WRAP_CONTENT
                 )
                 loadAd(AdRequest.Builder().build())
-                adView = this
+                adView.value = this
             }
         }
     )
 
     DisposableEffect(context) {
         onDispose {
-            adView?.pause()
-            adView?.destroy()
-            adView = null
+            adView.value?.pause()
+            adView.value?.destroy()
+            adView.value = null
         }
     }
 }

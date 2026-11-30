@@ -4,16 +4,21 @@ import android.app.Activity
 import android.content.Context
 import android.content.pm.ApplicationInfo
 import android.view.ViewGroup
+import android.util.Log
 import androidx.compose.runtime.Composable
 import androidx.compose.runtime.DisposableEffect
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
 import androidx.compose.ui.Modifier
+import androidx.compose.foundation.layout.fillMaxWidth
+import androidx.compose.foundation.layout.height
+import androidx.compose.ui.unit.dp
 import androidx.compose.ui.platform.LocalContext
 import androidx.compose.ui.viewinterop.AndroidView
 import com.google.android.gms.ads.AdRequest
 import com.google.android.gms.ads.AdSize
 import com.google.android.gms.ads.AdView
+import com.google.android.gms.ads.AdListener
 import com.google.android.gms.ads.MobileAds
 import com.google.android.gms.ads.FullScreenContentCallback
 import com.google.android.gms.ads.LoadAdError
@@ -64,7 +69,13 @@ internal object NationAds {
                 override fun onAdFailedToLoad(error: LoadAdError) {
                     loading = false
                     appOpenAd = null
+                    Log.w("NationAds", "App-open ad failed to load: ${error.code} ${error.message}")
                     pendingActivity = null
+                    // Retry later; a single early no-fill/network failure should not disable
+                    // app-open ads for the rest of the user's session.
+                    android.os.Handler(android.os.Looper.getMainLooper()).postDelayed({
+                        loadAppOpen(context.applicationContext)
+                    }, 30_000L)
                 }
             }
         )
@@ -95,12 +106,14 @@ internal object NationAds {
 
             override fun onAdFailedToShowFullScreenContent(error: com.google.android.gms.ads.AdError) {
                 showing = false
+                Log.w("NationAds", "App-open ad failed to show: ${error.code} ${error.message}")
                 loadAppOpen(activity.applicationContext)
             }
         }
         runCatching { ad.show(activity) }
-            .onFailure {
+            .onFailure { error ->
                 showing = false
+                Log.w("NationAds", "App-open ad show threw an exception", error)
                 loadAppOpen(activity.applicationContext)
             }
     }
@@ -116,17 +129,26 @@ internal fun NationBannerAd(modifier: Modifier = Modifier) {
     val adView = remember { mutableStateOf<AdView?>(null) }
 
     AndroidView(
-        modifier = modifier,
+        modifier = modifier.fillMaxWidth().height(50.dp),
         factory = { viewContext ->
             AdView(viewContext).apply {
                 adUnitId = NationAds.bannerUnitId(viewContext)
                 setAdSize(AdSize.BANNER)
                 layoutParams = ViewGroup.LayoutParams(
                     ViewGroup.LayoutParams.MATCH_PARENT,
-                    ViewGroup.LayoutParams.WRAP_CONTENT
+                    (50 * viewContext.resources.displayMetrics.density).toInt()
                 )
-                loadAd(AdRequest.Builder().build())
+                adListener = object : AdListener() {
+                    override fun onAdLoaded() {
+                        Log.i("NationAds", "Banner ad loaded successfully")
+                    }
+
+                    override fun onAdFailedToLoad(error: LoadAdError) {
+                        Log.w("NationAds", "Banner ad failed to load: ${error.code} ${error.message}")
+                    }
+                }
                 adView.value = this
+                loadAd(AdRequest.Builder().build())
             }
         }
     )

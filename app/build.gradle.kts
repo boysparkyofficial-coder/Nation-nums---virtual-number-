@@ -13,8 +13,8 @@ android {
         applicationId = "com.base44.nationnums"
         minSdk = 24
         targetSdk = 35
-        versionCode = 27
-        versionName = "1.1.37"
+        versionCode = 28
+        versionName = "1.1.38"
     }
 
     signingConfigs {

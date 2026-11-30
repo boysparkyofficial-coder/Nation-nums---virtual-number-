@@ -87,15 +87,21 @@ internal fun NationWebsiteScreen(
     val filePicker = rememberLauncherForActivityResult(ActivityResultContracts.StartActivityForResult()) { result ->
         val callback = pendingFileCallback
         pendingFileCallback = null
-        val uris = if (result.resultCode == android.app.Activity.RESULT_OK) {
-            val data = result.data
-            when {
-                data?.clipData != null -> Array(data.clipData!!.itemCount) { index -> data.clipData!!.getItemAt(index).uri }
-                data?.data != null -> arrayOf(data.data!!)
-                else -> null
+        val uris = runCatching {
+            if (result.resultCode != android.app.Activity.RESULT_OK) {
+                null
+            } else {
+                val data = result.data
+                val clip = data?.clipData
+                when {
+                    clip != null -> Array(clip.itemCount) { index -> clip.getItemAt(index).uri }
+                    data?.data != null -> arrayOf(data.data!!)
+                    else -> null
+                }
             }
-        } else null
-        callback?.onReceiveValue(uris)
+        }.getOrNull()
+        // A cancelled or malformed picker result must never leave WebView's callback hanging.
+        runCatching { callback?.onReceiveValue(uris) }
     }
 
     BackHandler(enabled = canGoBack) {
@@ -253,20 +259,35 @@ internal fun NationWebsiteScreen(
                         ): Boolean {
                             pendingFileCallback?.onReceiveValue(null)
                             pendingFileCallback = filePathCallback
-                            val accept = fileChooserParams?.acceptTypes
-                                ?.filter { it.isNotBlank() }
-                                ?.joinToString(",")
-                                ?.ifBlank { "*/*" } ?: "*/*"
-                            val intent = Intent(Intent.ACTION_GET_CONTENT).apply {
+                            val acceptedMimeTypes = fileChooserParams?.acceptTypes
+                                ?.flatMap { it.split(",") }
+                                ?.map { it.trim().lowercase() }
+                                ?.filter { it.contains("/") }
+                                ?.distinct()
+                                .orEmpty()
+                            val intent = Intent(Intent.ACTION_OPEN_DOCUMENT).apply {
                                 addCategory(Intent.CATEGORY_OPENABLE)
-                                type = if (accept.contains(",")) "*/*" else accept
-                                putExtra(Intent.EXTRA_ALLOW_MULTIPLE, fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE)
+                                // ACTION_OPEN_DOCUMENT provides a stable content URI grant for WebView uploads.
+                                type = when (acceptedMimeTypes.size) {
+                                    0 -> "*/*"
+                                    1 -> acceptedMimeTypes.first()
+                                    else -> "*/*"
+                                }
+                                if (acceptedMimeTypes.size > 1) {
+                                    putExtra(Intent.EXTRA_MIME_TYPES, acceptedMimeTypes.toTypedArray())
+                                }
+                                putExtra(
+                                    Intent.EXTRA_ALLOW_MULTIPLE,
+                                    fileChooserParams?.mode == FileChooserParams.MODE_OPEN_MULTIPLE
+                                )
+                                addFlags(Intent.FLAG_GRANT_READ_URI_PERMISSION)
+                                addFlags(Intent.FLAG_GRANT_PERSISTABLE_URI_PERMISSION)
                             }
                             return try {
                                 filePicker.launch(intent)
                                 true
                             } catch (_: Exception) {
-                                pendingFileCallback?.onReceiveValue(null)
+                                runCatching { pendingFileCallback?.onReceiveValue(null) }
                                 pendingFileCallback = null
                                 false
                             }

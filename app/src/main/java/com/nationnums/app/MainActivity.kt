@@ -225,6 +225,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NationAds.initialize(applicationContext)
         notificationDestination = intent?.dataString ?: intent?.getStringExtra("notification_destination")
         setContent {
             MaterialTheme(
@@ -288,6 +289,20 @@ private fun NationNumsApp(activity: MainActivity) {
         )
     }
     var gateError by remember { mutableStateOf("") }
+    // Only show the launch ad when the app can open directly. Do not interrupt
+    // users who must first pass the biometric/passcode lock screen.
+    var showInitialAppOpenAd by remember {
+        mutableStateOf(sessionStore.readToken().isNullOrBlank() || !lockStore.isLockEnabled())
+    }
+    LaunchedEffect(gateState, showInitialAppOpenAd) {
+        if (gateState == GateState.Dashboard && showInitialAppOpenAd) {
+            showInitialAppOpenAd = false
+            kotlinx.coroutines.delay(1500)
+            if (gateState == GateState.Dashboard && activity.lifecycle.currentState.isAtLeast(androidx.lifecycle.Lifecycle.State.RESUMED)) {
+                NationAds.showAppOpenIfReady(activity)
+            }
+        }
+    }
     NativeUpdatePrompt(activity)
     var welcomeUsername by remember { mutableStateOf("") }
     var biometricAvailable by remember { mutableStateOf(

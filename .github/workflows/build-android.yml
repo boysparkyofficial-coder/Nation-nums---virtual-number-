@@ -7,7 +7,7 @@ on:
 
 concurrency:
   group: nation-nums-android-build
-  cancel-in-progress: false
+  cancel-in-progress: true
 
 permissions:
   contents: read
@@ -99,7 +99,8 @@ jobs:
       - name: Verify release APK and AAB signatures
         run: |
           set -euo pipefail
-          APKSIGNER="$(find "${ANDROID_HOME:-/usr/local/lib/android/sdk}" "${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}" /usr/local/lib/android/sdk /opt/android-sdk -type f -name apksigner 2>/dev/null | sort -V | tail -1 || true)"
+          SDK_ROOT="${ANDROID_HOME:-${ANDROID_SDK_ROOT:-/usr/local/lib/android/sdk}}"
+          APKSIGNER="$(find "$SDK_ROOT/build-tools" -mindepth 2 -maxdepth 2 -type f -name apksigner 2>/dev/null | sort -V | tail -1 || true)"
           test -n "$APKSIGNER"
           mkdir -p app/build/verification
           "$APKSIGNER" verify --print-certs app/build/outputs/apk/release/app-release.apk > app/build/verification/release-apk-certificate.txt 2>&1

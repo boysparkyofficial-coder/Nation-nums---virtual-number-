@@ -106,6 +106,8 @@ import androidx.compose.ui.text.input.VisualTransformation
 import androidx.compose.ui.text.style.TextOverflow
 import androidx.compose.ui.unit.dp
 import androidx.compose.ui.unit.sp
+import androidx.compose.ui.text.style.TextAlign
+import androidx.compose.ui.window.Dialog
 import kotlinx.coroutines.Dispatchers
 import kotlinx.coroutines.launch
 import kotlinx.coroutines.withContext
@@ -1862,7 +1864,6 @@ private fun InfoNotice(text: String) {
 private fun NativeUpdatePrompt(activity: MainActivity) {
     var latestVersion by remember { mutableStateOf<String?>(null) }
     var downloadUrl by remember { mutableStateOf<String?>(null) }
-    var dismissed by remember { mutableStateOf(false) }
 
     LaunchedEffect(Unit) {
         Base44Api { null }.getEntityRecords(
@@ -1937,26 +1938,86 @@ private fun NativeUpdatePrompt(activity: MainActivity) {
         comparison < 0
     }
 
-    if (!dismissed && isOutdated && !downloadUrl.isNullOrBlank()) {
-        AlertDialog(
-            onDismissRequest = { dismissed = true },
-            title = { Text("A new Nation Nums update is available") },
-            text = {
-                Text("Version $latest is ready. Update now to get the latest improvements, or choose Later to continue using the app.")
-            },
-            confirmButton = {
-                Button(onClick = {
-                    runCatching {
-                        activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+    // "Later" is remembered per published version, so the prompt does not come
+    // back on every launch; a newer release prompts once more.
+    val updatePrefs = remember { activity.getSharedPreferences("nation_nums_prefs", 0) }
+    var laterVersion by remember {
+        mutableStateOf(updatePrefs.getString("update_later_version", "").orEmpty())
+    }
+    fun postponeUpdate() {
+        updatePrefs.edit().putString("update_later_version", latest).apply()
+        laterVersion = latest
+    }
+
+    if (isOutdated && !downloadUrl.isNullOrBlank() && latest != laterVersion) {
+        Dialog(onDismissRequest = { postponeUpdate() }) {
+            Surface(
+                shape = RoundedCornerShape(24.dp),
+                color = Color.White,
+                shadowElevation = 14.dp,
+                modifier = Modifier.fillMaxWidth()
+            ) {
+                Column(
+                    modifier = Modifier.padding(horizontal = 20.dp, vertical = 18.dp),
+                    horizontalAlignment = Alignment.CenterHorizontally
+                ) {
+                    Surface(shape = RoundedCornerShape(14.dp), color = Color(0xFFF1F5FC)) {
+                        Image(
+                            painter = painterResource(id = R.drawable.ic_launcher_logo),
+                            contentDescription = null,
+                            modifier = Modifier.size(46.dp).padding(7.dp)
+                        )
                     }
-                    dismissed = true
-                }) { Text("Update") }
-            },
-            dismissButton = {
-                androidx.compose.material3.TextButton(onClick = { dismissed = true }) {
-                    Text("Later")
+                    Spacer(Modifier.height(12.dp))
+                    Text(
+                        text = "Update available",
+                        color = Ink,
+                        fontSize = 17.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Spacer(Modifier.height(3.dp))
+                    Text(
+                        text = "A newer version of Nation Nums is ready to install.",
+                        color = Color(0xFF5B6478),
+                        fontSize = 12.sp,
+                        lineHeight = 17.sp,
+                        textAlign = TextAlign.Center
+                    )
+                    Spacer(Modifier.height(13.dp))
+                    Row(
+                        modifier = Modifier
+                            .background(Color(0xFFF1F5FC), RoundedCornerShape(999.dp))
+                            .padding(horizontal = 12.dp, vertical = 6.dp),
+                        verticalAlignment = Alignment.CenterVertically
+                    ) {
+                        Text("v$currentVersion", color = Color(0xFF7A8398), fontSize = 11.5.sp)
+                        Text("  →  ", color = Color(0xFF9AA4B8), fontSize = 11.5.sp)
+                        Text(
+                            "v$latest",
+                            color = NationBlue,
+                            fontSize = 11.5.sp,
+                            fontWeight = FontWeight.Bold
+                        )
+                    }
+                    Spacer(Modifier.height(15.dp))
+                    Button(
+                        onClick = {
+                            runCatching {
+                                activity.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                            }
+                            postponeUpdate()
+                        },
+                        shape = RoundedCornerShape(999.dp),
+                        colors = ButtonDefaults.buttonColors(containerColor = NationBlue),
+                        modifier = Modifier.fillMaxWidth().height(46.dp)
+                    ) {
+                        Text("Update Now", fontSize = 14.sp, fontWeight = FontWeight.Bold)
+                    }
+                    TextButton(onClick = { postponeUpdate() }) {
+                        Text("Later", color = Color(0xFF5B6478), fontSize = 12.5.sp)
+                    }
                 }
             }
-        )
+        }
     }
 }

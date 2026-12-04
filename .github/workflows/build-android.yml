@@ -2,7 +2,7 @@ name: Build Nation Nums Android APK
 
 on:
   push:
-    branches: [main, fix/biometric-lock-welcome-back]
+    branches: [main, fix/biometric-lock-welcome-back, feature/rich-persistent-push-notifications]
   workflow_dispatch:
 
 concurrency:

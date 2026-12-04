@@ -5,16 +5,21 @@ import android.app.NotificationManager
 import android.app.PendingIntent
 import android.content.Context
 import android.content.Intent
+import android.graphics.Bitmap
+import android.graphics.BitmapFactory
 import android.os.Build
 import androidx.core.app.NotificationCompat
 import androidx.core.app.NotificationManagerCompat
 import com.google.firebase.messaging.FirebaseMessagingService
 import com.google.firebase.messaging.RemoteMessage
+import java.io.ByteArrayOutputStream
+import java.net.HttpURLConnection
+import java.net.URL
 
 /**
- * Receives Nation Nums push messages from the existing Firebase project.
- * The FCM registration token is retained locally until the authenticated
- * Nation Nums device-registration endpoint is connected.
+ * Displays Nation Nums FCM messages consistently while the app is open,
+ * backgrounded, or closed. For this custom rendering to run in every app
+ * state, the sender must deliver high-priority DATA-ONLY FCM messages.
  */
 class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -29,63 +34,181 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
 
     override fun onMessageReceived(message: RemoteMessage) {
         super.onMessageReceived(message)
+        val data = message.data
         val title = message.notification?.title
-            ?: message.data["title"]
+            ?: data["title"]
+            ?: data["notification_title"]
             ?: "Nation Nums"
         val body = message.notification?.body
-            ?: message.data["body"]
-            ?: message.data["message"]
+            ?: data["body"]
+            ?: data["message"]
+            ?: data["notification_body"]
             ?: return
-        showNotification(title, body, message.data)
+
+        // The image URL must be the exact image URL stored with the admin-created
+        // notification. Do not substitute a generic app/banner image.
+        val imageUrl = message.notification?.imageUrl?.toString()
+            ?: data["image_url"]
+            ?: data["image"]
+            ?: data["banner_image"]
+            ?: data["notification_image"]
+
+        val bitmap = imageUrl?.let(::downloadNotificationImage)
+        showNotification(title, body, data, bitmap)
     }
 
-    private fun showNotification(title: String, body: String, data: Map<String, String>) {
+    private fun showNotification(
+        title: String,
+        body: String,
+        data: Map<String, String>,
+        image: Bitmap?
+    ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
             val channel = NotificationChannel(
                 CHANNEL_ID,
-                "Nation Nums updates",
-                NotificationManager.IMPORTANCE_DEFAULT
+                "Nation Nums notifications",
+                NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Wallet, order, number and account updates"
+                description = "Wallet, order, number, account and important service updates"
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
             }
             manager.createNotificationChannel(channel)
         }
 
+        val destination = NativeNotificationRoutes.destination(
+            data["url"] ?: data["deep_link"] ?: data["link"],
+            data["type"] ?: data["notification_type"]
+        )
         val launchIntent = packageManager.getLaunchIntentForPackage(packageName)
             ?: Intent(this, MainActivity::class.java)
         launchIntent.addFlags(Intent.FLAG_ACTIVITY_CLEAR_TOP or Intent.FLAG_ACTIVITY_SINGLE_TOP)
-        launchIntent.putExtra("notification_destination", NativeNotificationRoutes.destination(data["url"], data["type"]))
-        val requestCode = (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
+        launchIntent.putExtra("notification_destination", destination)
+
+        val notificationId = data["notification_id"]?.hashCode()
+            ?: data["id"]?.hashCode()
+            ?: (System.currentTimeMillis() % Int.MAX_VALUE).toInt()
         val pendingIntent = PendingIntent.getActivity(
             this,
-            requestCode,
+            notificationId,
             launchIntent,
             PendingIntent.FLAG_UPDATE_CURRENT or PendingIntent.FLAG_IMMUTABLE
         )
 
-        val notification = NotificationCompat.Builder(this, CHANNEL_ID)
+        val persistent = isPersistent(data)
+        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
             .setSmallIcon(applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(body)
-            .setStyle(NotificationCompat.BigTextStyle().bigText(body))
-            .setPriority(NotificationCompat.PRIORITY_DEFAULT)
-            .setAutoCancel(true)
+            .setStyle(
+                if (image != null) {
+                    NotificationCompat.BigPictureStyle()
+                        .bigPicture(image)
+                        .setSummaryText(body)
+                } else {
+                    NotificationCompat.BigTextStyle().bigText(body)
+                }
+            )
+            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setCategory(if (persistent) NotificationCompat.CATEGORY_SERVICE else NotificationCompat.CATEGORY_MESSAGE)
+            .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
+            .setAutoCancel(!persistent)
+            .setOngoing(persistent)
+            .setOnlyAlertOnce(persistent)
             .setContentIntent(pendingIntent)
-            .build()
+
+        if (image != null) builder.setLargeIcon(image)
 
         if (!NotificationManagerCompat.from(this).areNotificationsEnabled()) return
-        if (Build.VERSION.SDK_INT >= 33 && androidx.core.content.ContextCompat.checkSelfPermission(this, android.Manifest.permission.POST_NOTIFICATIONS) != android.content.pm.PackageManager.PERMISSION_GRANTED) return
-        NotificationManagerCompat.from(this).notify(
-            (System.currentTimeMillis() % Int.MAX_VALUE).toInt(),
-            notification
-        )
+        if (Build.VERSION.SDK_INT >= 33 &&
+            androidx.core.content.ContextCompat.checkSelfPermission(
+                this,
+                android.Manifest.permission.POST_NOTIFICATIONS
+            ) != android.content.pm.PackageManager.PERMISSION_GRANTED
+        ) return
+
+        NotificationManagerCompat.from(this).notify(notificationId, builder.build())
+    }
+
+    /**
+     * Supports explicit admin flags such as persistent=true, ongoing=true,
+     * sticky=true, or dismissible=false. Ordinary announcements remain
+     * dismissible. Android/system settings can still remove any notification.
+     */
+    private fun isPersistent(data: Map<String, String>): Boolean {
+        fun enabled(key: String): Boolean =
+            data[key]?.trim()?.lowercase() in setOf("true", "1", "yes", "on")
+        return enabled("persistent") ||
+            enabled("ongoing") ||
+            enabled("sticky") ||
+            (data["dismissible"]?.trim()?.lowercase() in setOf("false", "0", "no", "off"))
+    }
+
+    /**
+     * Download only HTTPS images, cap the response size, and sample large
+     * uploads before decoding so a high-resolution admin banner cannot exhaust
+     * the app process memory.
+     */
+    private fun downloadNotificationImage(imageUrl: String): Bitmap? {
+        val parsed = runCatching { URL(imageUrl) }.getOrNull() ?: return null
+        if (!parsed.protocol.equals("https", ignoreCase = true)) return null
+
+        val connection = runCatching { parsed.openConnection() as HttpURLConnection }.getOrNull()
+            ?: return null
+        return try {
+            connection.instanceFollowRedirects = true
+            connection.connectTimeout = IMAGE_CONNECT_TIMEOUT_MS
+            connection.readTimeout = IMAGE_READ_TIMEOUT_MS
+            connection.setRequestProperty("Accept", "image/*")
+            connection.connect()
+
+            if (!connection.url.protocol.equals("https", ignoreCase = true)) return null
+            if (!connection.contentType.orEmpty().lowercase().startsWith("image/")) return null
+            val declaredLength = connection.contentLength
+            if (declaredLength > MAX_IMAGE_BYTES) return null
+
+            val output = ByteArrayOutputStream()
+            connection.inputStream.use { input ->
+                val buffer = ByteArray(8 * 1024)
+                var total = 0
+                while (true) {
+                    val count = input.read(buffer)
+                    if (count < 0) break
+                    total += count
+                    if (total > MAX_IMAGE_BYTES) return null
+                    output.write(buffer, 0, count)
+                }
+            }
+            val bytes = output.toByteArray()
+            val bounds = BitmapFactory.Options().apply { inJustDecodeBounds = true }
+            BitmapFactory.decodeByteArray(bytes, 0, bytes.size, bounds)
+            if (bounds.outWidth <= 0 || bounds.outHeight <= 0) return null
+
+            var sample = 1
+            while (bounds.outWidth / sample > MAX_IMAGE_DIMENSION ||
+                bounds.outHeight / sample > MAX_IMAGE_DIMENSION
+            ) sample *= 2
+
+            BitmapFactory.decodeByteArray(
+                bytes,
+                0,
+                bytes.size,
+                BitmapFactory.Options().apply { inSampleSize = sample }
+            )
+        } catch (_: Exception) {
+            null
+        } finally {
+            connection.disconnect()
+        }
     }
 
     companion object {
         const val PREFS = "nation_nums_push"
         const val KEY_FCM_TOKEN = "fcm_registration_token"
-        private const val CHANNEL_ID = "nation_nums_updates"
-        private const val NOTIFICATION_ID = 7402
+        private const val CHANNEL_ID = "nation_nums_updates_v2"
+        private const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
+        private const val MAX_IMAGE_DIMENSION = 1280
+        private const val IMAGE_CONNECT_TIMEOUT_MS = 5_000
+        private const val IMAGE_READ_TIMEOUT_MS = 8_000
     }
 }

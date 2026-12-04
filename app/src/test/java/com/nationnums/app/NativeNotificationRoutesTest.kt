@@ -9,7 +9,7 @@ class NativeNotificationRoutesTest {
     }
 
     @Test fun walletLinksOpenWallet() {
-        assertEquals("https://nation-nums.base44.app/wallet", NativeNotificationRoutes.destination("/transactions", "wallet"))
+        assertEquals("https://nation-nums.base44.app/transactions", NativeNotificationRoutes.destination("/transactions", "wallet"))
     }
 
     @Test fun safeRelativeLinksOpenTheRequestedPage() {

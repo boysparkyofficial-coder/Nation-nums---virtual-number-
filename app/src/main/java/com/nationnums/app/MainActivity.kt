@@ -1761,6 +1761,11 @@ private fun ServiceDetailPage(page: ServicePage, onBack: () -> Unit, onSignIn: (
             })
             Spacer(Modifier.height(18.dp))
         }
+        if (page == ServicePage.Legal) {
+            item {
+                NativeAppVersionCard()
+            }
+        }
         if (page == ServicePage.Support) {
             item {
                 Card(
@@ -1811,6 +1816,207 @@ private fun ServiceDetailPage(page: ServicePage, onBack: () -> Unit, onSignIn: (
                         }
                     }
                 }
+            }
+        }
+    }
+}
+
+
+@Composable
+private fun NativeAppVersionCard() {
+    val context = LocalContext.current
+    val installedVersion = remember(context) {
+        runCatching {
+            context.packageManager.getPackageInfo(context.packageName, 0).versionName.orEmpty()
+        }.getOrDefault("Unknown")
+    }
+    var latestVersion by remember { mutableStateOf<String?>(null) }
+    var downloadUrl by remember { mutableStateOf<String?>(null) }
+    var isChecking by remember { mutableStateOf(false) }
+    var checkMessage by remember { mutableStateOf("Checking for the latest release…") }
+    var refreshKey by remember { mutableStateOf(0) }
+
+    LaunchedEffect(refreshKey) {
+        isChecking = true
+        checkMessage = "Checking for the latest release…"
+        Base44Api { null }.getEntityRecords(
+            entityName = "SiteBranding",
+            query = mapOf("limit" to "100"),
+            requireAuth = false
+        ) { result ->
+            if (result.success) {
+                runCatching {
+                    val payload = result.body.trim()
+                    val candidates = if (payload.startsWith("[")) {
+                        val array = org.json.JSONArray(payload)
+                        (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                    } else {
+                        val root = org.json.JSONObject(payload)
+                        val nestedData = root.optJSONObject("data")
+                        val rows = root.optJSONArray("data")
+                            ?: root.optJSONArray("items")
+                            ?: root.optJSONArray("results")
+                            ?: root.optJSONArray("records")
+                            ?: nestedData?.optJSONArray("items")
+                            ?: nestedData?.optJSONArray("records")
+                            ?: nestedData?.optJSONArray("results")
+                        rows?.let { array ->
+                            (0 until array.length()).mapNotNull { array.optJSONObject(it) }
+                        }.orEmpty() + listOfNotNull(
+                            root.takeIf { it.has("mobile_app_latest_version") },
+                            nestedData?.takeIf { it.has("mobile_app_latest_version") }
+                        )
+                    }
+                    val record = candidates.firstOrNull { candidate ->
+                        val version = candidate.optString("mobile_app_latest_version").trim()
+                        val update = candidate.optString("mobile_app_update_url").trim()
+                        val download = candidate.optString("mobile_app_download_url").trim()
+                        version.isNotBlank() && (update.startsWith("https://") || download.startsWith("https://"))
+                    }
+                    val version = record?.optString("mobile_app_latest_version").orEmpty().trim()
+                    val url = record?.optString("mobile_app_update_url").orEmpty().trim()
+                        .ifBlank { record?.optString("mobile_app_download_url").orEmpty().trim() }
+                    if (version.isNotBlank() && url.startsWith("https://")) {
+                        latestVersion = version
+                        downloadUrl = url
+                        checkMessage = "Release information is up to date."
+                    } else {
+                        checkMessage = "The latest release information is not configured yet."
+                    }
+                }.onFailure {
+                    checkMessage = "Couldn't read the latest release information."
+                }
+            } else {
+                checkMessage = "Couldn't check for updates. Try again."
+            }
+            isChecking = false
+        }
+    }
+
+    val latest = latestVersion.orEmpty()
+    val installedParts = installedVersion.filter { it.isDigit() || it == '.' }.split('.').map { it.toIntOrNull() ?: 0 }
+    val latestParts = latest.filter { it.isDigit() || it == '.' }.split('.').map { it.toIntOrNull() ?: 0 }
+    val comparison = run {
+        val count = maxOf(installedParts.size, latestParts.size)
+        var result = 0
+        for (index in 0 until count) {
+            val installed = installedParts.getOrElse(index) { 0 }
+            val available = latestParts.getOrElse(index) { 0 }
+            if (installed != available) {
+                result = installed.compareTo(available)
+                break
+            }
+        }
+        result
+    }
+    val updateAvailable = latest.isNotBlank() && comparison < 0
+    val upToDate = latest.isNotBlank() && comparison >= 0
+
+    Card(
+        shape = RoundedCornerShape(20.dp),
+        colors = CardDefaults.cardColors(containerColor = Color.White),
+        border = androidx.compose.foundation.BorderStroke(1.dp, Border),
+        modifier = Modifier.fillMaxWidth()
+    ) {
+        Column(Modifier.padding(18.dp)) {
+            Row(verticalAlignment = Alignment.CenterVertically) {
+                Box(
+                    Modifier.size(44.dp).background(PaleBlue, RoundedCornerShape(14.dp)),
+                    contentAlignment = Alignment.Center
+                ) {
+                    Icon(Icons.Rounded.SystemUpdate, contentDescription = null, tint = NationBlue, modifier = Modifier.size(23.dp))
+                }
+                Column(Modifier.weight(1f).padding(start = 12.dp)) {
+                    Text("Nation Nums app", color = Ink, fontSize = 15.sp, fontWeight = FontWeight.Bold)
+                    Text("Version and update information", color = Muted, fontSize = 11.sp)
+                }
+                Surface(
+                    color = when {
+                        updateAvailable -> Color(0xFFFFF4E5)
+                        upToDate -> Color(0xFFEAF8EF)
+                        else -> PaleBlue
+                    },
+                    shape = RoundedCornerShape(999.dp)
+                ) {
+                    Text(
+                        when {
+                            updateAvailable -> "Update available"
+                            upToDate -> "Up to date"
+                            else -> "Checking"
+                        },
+                        color = when {
+                            updateAvailable -> Color(0xFF9A5B00)
+                            upToDate -> Color(0xFF187A43)
+                            else -> NationBlue
+                        },
+                        fontSize = 10.sp,
+                        fontWeight = FontWeight.Bold,
+                        modifier = Modifier.padding(horizontal = 10.dp, vertical = 6.dp)
+                    )
+                }
+            }
+            Spacer(Modifier.height(18.dp))
+            Row(horizontalArrangement = Arrangement.spacedBy(10.dp), modifier = Modifier.fillMaxWidth()) {
+                Column(
+                    Modifier.weight(1f).background(PaleBlue, RoundedCornerShape(14.dp)).padding(12.dp)
+                ) {
+                    Text("INSTALLED VERSION", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(5.dp))
+                    Text("v$installedVersion", color = Ink, fontSize = 16.sp, fontWeight = FontWeight.Bold)
+                    Text("This device", color = Muted, fontSize = 10.sp)
+                }
+                Column(
+                    Modifier.weight(1f).background(Color(0xFFF6F8FC), RoundedCornerShape(14.dp)).padding(12.dp)
+                ) {
+                    Text("LATEST VERSION", color = Muted, fontSize = 9.sp, fontWeight = FontWeight.Bold)
+                    Spacer(Modifier.height(5.dp))
+                    Text(
+                        if (latest.isBlank()) "—" else "v$latest",
+                        color = if (updateAvailable) NationBlue else Ink,
+                        fontSize = 16.sp,
+                        fontWeight = FontWeight.Bold
+                    )
+                    Text("Published release", color = Muted, fontSize = 10.sp)
+                }
+            }
+            Spacer(Modifier.height(12.dp))
+            Text(
+                when {
+                    updateAvailable -> "A newer version is ready. Update to get the latest improvements and fixes."
+                    upToDate -> "This device is running the latest available version of Nation Nums."
+                    else -> checkMessage
+                },
+                color = Muted,
+                fontSize = 12.sp,
+                lineHeight = 18.sp
+            )
+            Spacer(Modifier.height(14.dp))
+            if (updateAvailable && !downloadUrl.isNullOrBlank()) {
+                Button(
+                    onClick = {
+                        runCatching {
+                            context.startActivity(Intent(Intent.ACTION_VIEW, Uri.parse(downloadUrl)))
+                        }
+                    },
+                    modifier = Modifier.fillMaxWidth().height(44.dp),
+                    shape = RoundedCornerShape(12.dp),
+                    colors = ButtonDefaults.buttonColors(containerColor = NationBlue)
+                ) {
+                    Icon(Icons.Rounded.Download, contentDescription = null, modifier = Modifier.size(17.dp))
+                    Spacer(Modifier.width(8.dp))
+                    Text("Download update", fontSize = 13.sp, fontWeight = FontWeight.Bold)
+                }
+                Spacer(Modifier.height(6.dp))
+            }
+            OutlinedButton(
+                onClick = { refreshKey++ },
+                enabled = !isChecking,
+                modifier = Modifier.fillMaxWidth().height(42.dp),
+                shape = RoundedCornerShape(12.dp)
+            ) {
+                Icon(Icons.Rounded.Refresh, contentDescription = null, modifier = Modifier.size(16.dp))
+                Spacer(Modifier.width(7.dp))
+                Text(if (isChecking) "Checking…" else "Check for updates", fontSize = 12.sp)
             }
         }
     }

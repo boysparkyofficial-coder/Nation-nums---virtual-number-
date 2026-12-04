@@ -245,6 +245,7 @@ class MainActivity : FragmentActivity() {
 
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
+        NationNumsFirebaseMessagingService.createNotificationChannels(applicationContext)
         NationAds.initialize(applicationContext)
         notificationDestination = resolveNotificationDestination(intent)
         setContent {

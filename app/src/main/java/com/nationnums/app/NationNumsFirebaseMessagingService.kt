@@ -17,9 +17,10 @@ import java.net.HttpURLConnection
 import java.net.URL
 
 /**
- * Displays Nation Nums FCM messages consistently while the app is open,
- * backgrounded, or closed. For this custom rendering to run in every app
- * state, the sender must deliver high-priority DATA-ONLY FCM messages.
+ * Displays Nation Nums FCM messages consistently across app states.
+ * Foreground messages are rendered here with BigPictureStyle / BigTextStyle.
+ * Background and terminated-app messages are rendered by Firebase/Android
+ * from the matching notification + android.notification payload blocks.
  */
 class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
 
@@ -63,29 +64,9 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
         data: Map<String, String>,
         image: Bitmap?
     ) {
-        val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        createNotificationChannels(this)
         val banner = isBanner(data)
         val channelId = if (banner) CHANNEL_ID else NORMAL_CHANNEL_ID
-        if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val highChannel = NotificationChannel(
-                CHANNEL_ID,
-                "Nation Nums banner notifications",
-                NotificationManager.IMPORTANCE_HIGH
-            ).apply {
-                description = "Important Nation Nums alerts that may appear as heads-up banners"
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
-            }
-            val normalChannel = NotificationChannel(
-                NORMAL_CHANNEL_ID,
-                "Nation Nums standard notifications",
-                NotificationManager.IMPORTANCE_DEFAULT
-            ).apply {
-                description = "Standard Nation Nums updates without a heads-up banner"
-                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
-            }
-            manager.createNotificationChannel(highChannel)
-            manager.createNotificationChannel(normalChannel)
-        }
 
         val destination = NativeNotificationRoutes.destination(
             data["url"] ?: data["deep_link"] ?: data["link"],
@@ -221,11 +202,37 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
     companion object {
         const val PREFS = "nation_nums_push"
         const val KEY_FCM_TOKEN = "fcm_registration_token"
-        private const val CHANNEL_ID = "nation_nums_updates_v2"
-        private const val NORMAL_CHANNEL_ID = "nation_nums_updates_normal_v1"
+        const val CHANNEL_ID = "nation_nums_updates_v2"
+        const val NORMAL_CHANNEL_ID = "nation_nums_updates_normal_v1"
         private const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
         private const val MAX_IMAGE_DIMENSION = 1280
         private const val IMAGE_CONNECT_TIMEOUT_MS = 5_000
         private const val IMAGE_READ_TIMEOUT_MS = 8_000
+
+        // Create both channels at app startup, before an FCM notification is
+        // received while the app is backgrounded or terminated. FCM uses these
+        // IDs directly and Android requires the channels to exist in advance.
+        fun createNotificationChannels(context: Context) {
+            if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
+            val manager = context.getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+            val highChannel = NotificationChannel(
+                CHANNEL_ID,
+                "Nation Nums banner notifications",
+                NotificationManager.IMPORTANCE_HIGH
+            ).apply {
+                description = "Important Nation Nums alerts that may appear as heads-up banners"
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+            }
+            val normalChannel = NotificationChannel(
+                NORMAL_CHANNEL_ID,
+                "Nation Nums standard notifications",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Standard Nation Nums updates without a heads-up banner"
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+            }
+            manager.createNotificationChannel(highChannel)
+            manager.createNotificationChannel(normalChannel)
+        }
     }
 }

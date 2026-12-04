@@ -141,7 +141,7 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
         return enabled("persistent") ||
             enabled("ongoing") ||
             enabled("sticky") ||
-            (data["dismissible"]?.trim()?.lowercase() in setOf("false", "0", "no", "off"))
+            (data["dismissible"]?.trim()?.lowercase()?.let { it in setOf("false", "0", "no", "off") } == true)
     }
 
     /**

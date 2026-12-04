@@ -1,50 +1,78 @@
-# Nation Nums Android push-notification payload
+# Nation Nums Android and browser push-notification payloads
 
-The Android app now renders custom notifications from the Firebase Messaging service. To guarantee the same rendering while the app is open, in the background, or fully closed, the sender must send a **high-priority DATA-ONLY FCM message**. Do not include the top-level FCM `notification` object: Android/Firebase may display that automatically in the background without invoking the app's custom image/deep-link/persistence renderer.
+The admin push composer stores the exact uploaded image URL with each message and forwards that same URL through the delivery pipeline. The Android and browser channels use slightly different FCM message shapes so each platform can render notifications correctly in every app state.
 
-## Required FCM shape
+## Android: notification + data message
+
+The Android sender intentionally includes both a top-level FCM `notification` block and a `data` block:
+
+- When Nation Nums is foregrounded, Firebase calls the native `FirebaseMessagingService`; the app uses the data/image values to render a BigPictureStyle notification, or BigTextStyle when no image is attached.
+- When the app is backgrounded or terminated, Firebase/Android displays the notification block itself. The Android channel, image, sticky setting and tag are supplied in `android.notification`.
+- The data block carries the safe in-app destination and presentation flags. When the user taps the system-rendered notification, Android passes these data values to the launch intent and the app opens the matching Nation Nums page.
+
+Example (all `data` values are strings):
 
 ```json
 {
   "message": {
-    "token": "<registered-device-token>",
+    "token": "<registered-android-device-token>",
+    "notification": {
+      "title": "Nation Nums",
+      "body": "Your order update is ready.",
+      "image": "https://<admin-upload-storage-host>/<exact-uploaded-image>"
+    },
     "android": {
-      "priority": "HIGH"
+      "priority": "HIGH",
+      "ttl": "86400s",
+      "notification": {
+        "channel_id": "nation_nums_updates_v2",
+        "tag": "nation-nums",
+        "image": "https://<admin-upload-storage-host>/<exact-uploaded-image>",
+        "notification_priority": "PRIORITY_MAX",
+        "sticky": true
+      }
     },
     "data": {
       "title": "Nation Nums",
       "body": "Your order update is ready.",
-      "image_url": "https://<your-admin-upload-storage-host>/<exact-uploaded-image>",
-      "url": "https://nation-nums.base44.app/orders/123",
       "type": "order",
-      "notification_id": "order-123-update-1"
+      "url": "https://nation-nums.base44.app/orders/123",
+      "tag": "nation-nums",
+      "style": "big_picture",
+      "banner": "1",
+      "sticky": "1",
+      "ongoing": "1",
+      "image": "https://<admin-upload-storage-host>/<exact-uploaded-image>"
     }
   }
 }
 ```
 
-All values in `data` must be strings. The image URL must point to the exact image selected/uploaded by the admin for that notification. Supported image keys, in precedence order, are `image_url`, `image`, `banner_image`, and `notification_image`. The app downloads HTTPS images only, accepts image content types, limits downloads to 5 MB, and safely falls back to a text notification if the image cannot be downloaded or decoded.
+The actual sender chooses `android.notification.channel_id` based on the admin's Banner peek setting:
 
-## Persistent / non-swipeable important notifications
+- Banner peek on: `nation_nums_updates_v2` (high importance).
+- Banner peek off: `nation_nums_updates_normal_v1` (default importance).
 
-Set one of the following data flags to the string `"true"` for notifications that should remain ongoing:
+The Android app creates both channels at startup, before a background/closed-app FCM message can arrive. Android users can still lower or disable channel importance in system settings.
 
-- `persistent`
-- `ongoing`
-- `sticky`
+The same exact uploaded image URL is passed in `notification.image`, `android.notification.image`, and `data.image`. Supported fallback data keys are `image_url`, `banner_image`, and `notification_image`. The native app accepts HTTPS images only, caps downloads at 5 MB, samples large images before decoding, and falls back to text if an image cannot be downloaded or decoded.
 
-Alternatively set `dismissible` to `"false"`. Use this only for genuinely ongoing important notices; normal announcements remain dismissible. Android marks these notifications as ongoing, which prevents ordinary swipe dismissal on supported Android versions. The user, Android system, or notification settings may still remove or disable them; no app can guarantee an absolutely permanent notification.
+## Persistent / non-swipeable Android notices
 
-## Deep links and fallback
+The admin's Keep on screen option sets both:
 
-- `url` (or `deep_link` / `link`) may be an absolute HTTPS URL on `nation-nums.base44.app` or a same-site relative path such as `/orders/123`.
-- `type` (or `notification_type`) fallback routing: `sms` / `order` / `number` → orders; `wallet` / `deposit` / `payment` → wallet; `security` / `account` → profile; otherwise notifications.
-- External hosts are rejected and never opened as in-app destinations.
+- `android.notification.sticky: true` for Firebase's system-rendered background/terminated notification.
+- `data.sticky: "1"` and `data.ongoing: "1"` so the native foreground renderer sets the notification as ongoing.
 
-## Platform limitations and setup
+Leave this off for ordinary messages. Android's OS, notification settings, or the user may still control or remove notifications; no app can promise an absolutely permanent alert.
 
-- Android 13+ requires the user to grant notification permission. If permission is denied or notifications are disabled for the app/channel, Android will not display the notification.
-- The notification channel uses high importance to support heads-up banners, but the user can lower its importance or disable it in Android settings.
-- Persistent notifications are ongoing rather than truly impossible to dismiss; Android retains system-level controls.
-- High-priority data messages should be reserved for time-sensitive, user-visible updates and must comply with Firebase delivery/priority policy.
-- The app retains the existing Firebase project, registration-token flow, application ID, and release signing configuration.
+## Browser push
+
+Browser push uses a data-only FCM message so the Nation Nums service worker, rather than Firebase's automatic notification display, renders the image/title/body and handles the tap destination. The website also has a foreground listener so browser alerts are displayed while the site is open. Browser persistence is subject to browser and operating-system notification controls.
+
+## Tap destination and permissions
+
+- Android `data.url` accepts an absolute HTTPS URL on `nation-nums.base44.app` or a same-site relative path. External hosts are rejected.
+- Android 13+ requires the user to grant notification permission. If permission is denied or the app/channel is disabled, Android will not display the alert.
+- High-importance channels support heads-up banners, but users can change channel importance in Android settings.
+- The app keeps the existing package ID `com.base44.nationnums`, Firebase project/token registration, and production release signing configuration.

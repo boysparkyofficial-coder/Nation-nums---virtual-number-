@@ -145,10 +145,28 @@ class MainActivity : FragmentActivity() {
     var notificationDestination by mutableStateOf<String?>(null)
         private set
     fun consumeNotification() { notificationDestination = null }
+
+    // FCM system-rendered notifications place their data payload keys directly
+    // on the launch Intent. Our app-rendered foreground notifications use the
+    // explicit notification_destination extra. Support both paths.
+    private fun resolveNotificationDestination(source: Intent?): String? {
+        if (source == null) return null
+        val type = source.getStringExtra("type") ?: source.getStringExtra("notification_type")
+        val explicit = source.getStringExtra("notification_destination")
+        if (!explicit.isNullOrBlank()) {
+            return NativeNotificationRoutes.destination(explicit, type)
+        }
+        val url = source.dataString
+            ?: source.getStringExtra("url")
+            ?: source.getStringExtra("deep_link")
+            ?: source.getStringExtra("link")
+        return if (url.isNullOrBlank()) null else NativeNotificationRoutes.destination(url, type)
+    }
+
     override fun onNewIntent(intent: Intent) {
         super.onNewIntent(intent)
         setIntent(intent)
-        notificationDestination = intent.dataString ?: intent.getStringExtra("notification_destination")
+        notificationDestination = resolveNotificationDestination(intent)
     }
     fun clearRelockFlag() { shouldLockOnResume = false }
     fun lastInteractionTime(): Long = lastUserInteractionElapsed
@@ -228,7 +246,7 @@ class MainActivity : FragmentActivity() {
     override fun onCreate(savedInstanceState: Bundle?) {
         super.onCreate(savedInstanceState)
         NationAds.initialize(applicationContext)
-        notificationDestination = intent?.dataString ?: intent?.getStringExtra("notification_destination")
+        notificationDestination = resolveNotificationDestination(intent)
         setContent {
             MaterialTheme(
                 colorScheme = lightColorScheme(

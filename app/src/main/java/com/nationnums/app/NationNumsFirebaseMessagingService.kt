@@ -64,16 +64,27 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
         image: Bitmap?
     ) {
         val manager = getSystemService(Context.NOTIFICATION_SERVICE) as NotificationManager
+        val banner = isBanner(data)
+        val channelId = if (banner) CHANNEL_ID else NORMAL_CHANNEL_ID
         if (Build.VERSION.SDK_INT >= Build.VERSION_CODES.O) {
-            val channel = NotificationChannel(
+            val highChannel = NotificationChannel(
                 CHANNEL_ID,
-                "Nation Nums notifications",
+                "Nation Nums banner notifications",
                 NotificationManager.IMPORTANCE_HIGH
             ).apply {
-                description = "Wallet, order, number, account and important service updates"
+                description = "Important Nation Nums alerts that may appear as heads-up banners"
                 lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
             }
-            manager.createNotificationChannel(channel)
+            val normalChannel = NotificationChannel(
+                NORMAL_CHANNEL_ID,
+                "Nation Nums standard notifications",
+                NotificationManager.IMPORTANCE_DEFAULT
+            ).apply {
+                description = "Standard Nation Nums updates without a heads-up banner"
+                lockscreenVisibility = NotificationCompat.VISIBILITY_PRIVATE
+            }
+            manager.createNotificationChannel(highChannel)
+            manager.createNotificationChannel(normalChannel)
         }
 
         val destination = NativeNotificationRoutes.destination(
@@ -96,7 +107,7 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
         )
 
         val persistent = isPersistent(data)
-        val builder = NotificationCompat.Builder(this, CHANNEL_ID)
+        val builder = NotificationCompat.Builder(this, channelId)
             .setSmallIcon(applicationInfo.icon)
             .setContentTitle(title)
             .setContentText(body)
@@ -109,7 +120,7 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
                     NotificationCompat.BigTextStyle().bigText(body)
                 }
             )
-            .setPriority(NotificationCompat.PRIORITY_HIGH)
+            .setPriority(if (banner) NotificationCompat.PRIORITY_HIGH else NotificationCompat.PRIORITY_DEFAULT)
             .setCategory(if (persistent) NotificationCompat.CATEGORY_SERVICE else NotificationCompat.CATEGORY_MESSAGE)
             .setVisibility(NotificationCompat.VISIBILITY_PRIVATE)
             .setAutoCancel(!persistent)
@@ -135,6 +146,11 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
      * sticky=true, or dismissible=false. Ordinary announcements remain
      * dismissible. Android/system settings can still remove any notification.
      */
+    private fun isBanner(data: Map<String, String>): Boolean =
+        data["banner"]?.trim()?.lowercase()?.let {
+            it in setOf("1", "true", "yes", "on")
+        } ?: true
+
     private fun isPersistent(data: Map<String, String>): Boolean {
         fun enabled(key: String): Boolean =
             data[key]?.trim()?.lowercase() in setOf("true", "1", "yes", "on")
@@ -206,6 +222,7 @@ class NationNumsFirebaseMessagingService : FirebaseMessagingService() {
         const val PREFS = "nation_nums_push"
         const val KEY_FCM_TOKEN = "fcm_registration_token"
         private const val CHANNEL_ID = "nation_nums_updates_v2"
+        private const val NORMAL_CHANNEL_ID = "nation_nums_updates_normal_v1"
         private const val MAX_IMAGE_BYTES = 5 * 1024 * 1024
         private const val MAX_IMAGE_DIMENSION = 1280
         private const val IMAGE_CONNECT_TIMEOUT_MS = 5_000
